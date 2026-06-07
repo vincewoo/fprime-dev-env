@@ -1,0 +1,10 @@
+# Local environment files — devcontainer.env.example is committed as a template;
+# the real filled-in copy (with WIND_LIC_PROXY etc.) must NOT be committed.
+*.env
+!*.env.example
+
+# OS cruft
+.DS_Store
+Thumbs.db
+*~
+*.swp

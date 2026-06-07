@@ -1,0 +1,68 @@
+{
+  "name": "F' VxWorks FSW Project Template",
+
+  // Edit this one line to point at your fork's GHCR namespace.
+  // For a fork of fprime-dev-env, replace 'your-org' with your GitHub username/org.
+  // For local testing use the locally built image: "fprime-vxworks:latest"
+  "image": "fprime-vxworks:latest",
+
+  // Do NOT set updateRemoteUserUID here. The devcontainer-init.sh onCreateCommand
+  // aligns 'developer' numeric UID to the workspace owner instead, which lets
+  // bind-mounted host files be writable while still allowing nss_wrapper to spoof
+  // the username (required for Wind River license checks). See repo README for details.
+  "remoteUser": "developer",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-vscode.cmake-tools",
+        "twxs.cmake"
+      ],
+      "settings": {
+        // Belt-and-suspenders: also set in remoteEnv below for non-terminal processes.
+        "terminal.integrated.env.linux": {
+          "LD_PRELOAD": "libnss_wrapper.so",
+          "NSS_WRAPPER_PASSWD": "/tmp/user-mapping/passwd",
+          "NSS_WRAPPER_GROUP": "/tmp/user-mapping/group",
+          "USER": "${localEnv:USER}",
+          "LOGNAME": "${localEnv:USER}"
+        }
+      }
+    }
+  },
+
+  // Runs as root on container create; aligns developer UID/GID to workspace owner
+  // and writes the nss_wrapper map file before any remoteEnv vars are applied.
+  // -n makes sudo non-interactive (no TTY required); works because the Dockerfile
+  // grants developer passwordless NOPASSWD sudo.
+  "onCreateCommand": "env -u LD_PRELOAD sudo -n .devcontainer/devcontainer-init.sh",
+
+  // containerEnv is available to onCreateCommand and to the container at large.
+  "containerEnv": {
+    // Makes CONTAINER_USER_NAME available to devcontainer-init.sh for the spoof name.
+    "CONTAINER_USER_NAME": "${localEnv:USER}",
+    "CONTAINER_WORKSPACEROOT": "${containerWorkspaceFolder}"
+  },
+
+  // remoteEnv applies to every process VS Code starts in the container (shells,
+  // language servers, tasks, extension workers) — this is what solves Problem A.
+  "remoteEnv": {
+    "LD_PRELOAD": "libnss_wrapper.so",
+    "NSS_WRAPPER_PASSWD": "/tmp/user-mapping/passwd",
+    "NSS_WRAPPER_GROUP": "/tmp/user-mapping/group",
+    "USER": "${localEnv:USER}",
+    "LOGNAME": "${localEnv:USER}",
+    "WIND_LIC_PROXY": "${localEnv:WIND_LIC_PROXY}",
+    "FPRIME_PROJECT_ROOT": "${containerWorkspaceFolder}"
+  },
+
+  "mounts": [
+    // Wind River installation on the host — mounted read-only; license daemon runs on host.
+    "source=/opt/windriver,target=/opt/windriver,type=bind,consistency=cached,readonly"
+  ],
+
+  "forwardPorts": [],
+
+  "postCreateCommand": "git config --global --add safe.directory ${containerWorkspaceFolder}"
+}

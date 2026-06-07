@@ -1,0 +1,79 @@
+name: Build and Publish Images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - scripts/**
+  workflow_dispatch:
+    inputs:
+      rocky_version:
+        description: "Rocky Linux version (overrides vars.ROCKY_VERSION)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: fprime-base-core
+            image_suffix: fprime-base-core
+          - target: fprime-target-vxworks
+            image_suffix: fprime-vxworks
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---- Registry configuration (Artifactory-ready, GHCR by default) ----
+      # vars.IMAGE_REGISTRY    e.g. ghcr.io (default) or artifactory.example.com
+      # vars.IMAGE_NAMESPACE   e.g. github.repository_owner (default) or a/docker-local path
+      # vars.BASE_REGISTRY     pull-through prefix for the FROM base image (trailing slash)
+      # For non-GHCR registries set secrets.REGISTRY_USERNAME / REGISTRY_PASSWORD.
+      - name: Resolve config
+        id: cfg
+        run: |
+          REGISTRY="${{ vars.IMAGE_REGISTRY || 'ghcr.io' }}"
+          NAMESPACE="${{ vars.IMAGE_NAMESPACE || github.repository_owner }}"
+          echo "registry=$REGISTRY" >> "$GITHUB_OUTPUT"
+          echo "namespace=$NAMESPACE" >> "$GITHUB_OUTPUT"
+          echo "base_registry=${{ vars.BASE_REGISTRY }}" >> "$GITHUB_OUTPUT"
+          echo "rocky=${{ inputs.rocky_version || vars.ROCKY_VERSION || '8' }}" >> "$GITHUB_OUTPUT"
+          # Use GITHUB_TOKEN only when publishing to GHCR; otherwise use registry secrets.
+          if [ "$REGISTRY" = "ghcr.io" ]; then
+            echo "login_user=${{ github.actor }}" >> "$GITHUB_OUTPUT"
+            echo "use_github_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "login_user=${{ secrets.REGISTRY_USERNAME }}" >> "$GITHUB_OUTPUT"
+            echo "use_github_token=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to image registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.cfg.outputs.registry }}
+          username: ${{ steps.cfg.outputs.login_user }}
+          password: ${{ steps.cfg.outputs.use_github_token == 'true' && secrets.GITHUB_TOKEN || secrets.REGISTRY_PASSWORD }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push ${{ matrix.image_suffix }}
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          push: true
+          tags: ${{ steps.cfg.outputs.registry }}/${{ steps.cfg.outputs.namespace }}/${{ matrix.image_suffix }}:latest
+          build-args: |
+            ROCKY_VERSION=${{ steps.cfg.outputs.rocky }}
+            BASE_REGISTRY=${{ steps.cfg.outputs.base_registry }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

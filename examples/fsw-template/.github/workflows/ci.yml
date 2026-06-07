@@ -1,0 +1,19 @@
+name: F' Flight Software CI
+
+on: [push, pull_request]
+
+jobs:
+  build-vxworks:
+    # For a standalone downstream repo, replace the path below with:
+    #   <owner>/fprime-dev-env/.github/workflows/central-build.yml@main
+    # where <owner> is the GitHub user/org that hosts the central build-environments repo.
+    uses: ./.github/workflows/central-build.yml
+    with:
+      target: vxworks7
+
+  build-aarch64:
+    # Raspberry Pi 5 and other aarch64-linux targets.
+    # The ARM GNU toolchain is baked into fprime-base-core; no extra setup needed.
+    uses: ./.github/workflows/central-build.yml
+    with:
+      target: aarch64-linux

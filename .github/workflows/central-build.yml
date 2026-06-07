@@ -1,0 +1,44 @@
+name: Centralized F' Build
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+        description: "F´ build target. Supported: vxworks7, aarch64-linux (RasPi5 et al.)."
+
+jobs:
+  build:
+    runs-on: ${{ inputs.target == 'vxworks7' && 'self-hosted' || 'ubuntu-latest' }}
+    container:
+      # Registry/namespace default to GHCR but are overridable via repo Variables so the
+      # same workflow pulls from an Artifactory Docker registry without edits:
+      #   vars.IMAGE_REGISTRY   (default ghcr.io)
+      #   vars.IMAGE_NAMESPACE  (default github.repository_owner)
+      # For a private/authenticated registry, set secrets.REGISTRY_USERNAME / REGISTRY_PASSWORD.
+      image: >-
+        ${{ format('{0}/{1}/{2}:latest',
+              vars.IMAGE_REGISTRY || 'ghcr.io',
+              vars.IMAGE_NAMESPACE || github.repository_owner,
+              inputs.target == 'vxworks7' && 'fprime-vxworks' || 'fprime-base-core') }}
+      credentials:
+        username: ${{ secrets.REGISTRY_USERNAME }}
+        password: ${{ secrets.REGISTRY_PASSWORD }}
+      options: ${{ inputs.target == 'vxworks7' && '-v /opt/windriver:/opt/windriver:ro' || '' }}
+      env:
+        # Username the in-container entrypoint spoofs via nss_wrapper. Applied to ALL
+        # targets for consistency (VxWorks license checks require it; others inherit it).
+        # Override with repo Variable CI_USER_NAME; defaults to the ci-user system account.
+        CONTAINER_USER_NAME: ${{ vars.CI_USER_NAME || 'ci-user' }}
+        WIND_LIC_PROXY: ${{ vars.WIND_LIC_PROXY }}
+        FPRIME_PROJECT_ROOT: ${{ github.workspace }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate build system
+        run: fprime-util generate ${{ inputs.target }}
+
+      - name: Build
+        run: fprime-util build ${{ inputs.target }}

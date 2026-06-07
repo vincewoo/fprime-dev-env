@@ -75,5 +75,11 @@ jobs:
           build-args: |
             ROCKY_VERSION=${{ steps.cfg.outputs.rocky }}
             BASE_REGISTRY=${{ steps.cfg.outputs.base_registry }}
+            WIND_TARBALL_URL=${{ vars.WIND_TARBALL_URL }}
+          # Artifactory credentials for the Wind River tarball, consumed only by the
+          # fprime-target-vxworks stage. Empty/unset is fine (anonymous repo, or the
+          # toolchain install is skipped entirely when WIND_TARBALL_URL is unset).
+          secrets: |
+            wind_netrc=${{ secrets.WIND_NETRC }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

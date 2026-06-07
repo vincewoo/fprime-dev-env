@@ -57,10 +57,11 @@
     "FPRIME_PROJECT_ROOT": "${containerWorkspaceFolder}"
   },
 
-  "mounts": [
-    // Wind River installation on the host — mounted read-only; license daemon runs on host.
-    "source=/opt/windriver,target=/opt/windriver,type=bind,consistency=cached,readonly"
-  ],
+  // No host bind mounts. The VxWorks toolchain is provisioned INTO the image by the
+  // fprime-target-vxworks stage in the Dockerfile, so the container is self-contained and
+  // does not depend on a host /opt/windriver path. The license daemon is still reached over
+  // the network via WIND_LIC_PROXY (remoteEnv below).
+  "mounts": [],
 
   "forwardPorts": [],
 

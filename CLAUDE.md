@@ -28,6 +28,16 @@ docker run --rm fprime-base-core sh -c 'echo $ARM_TOOLS_PATH'
 docker run --rm --user 4321:4321 -e CONTAINER_USER_NAME=alice fprime-vxworks whoami   # => alice
 ```
 
+**On Apple Silicon, add `--platform linux/amd64` to every `docker build` AND `docker run` above.**
+These images are amd64: the pinned ARM GNU toolchain (`ARM_GNU_TARBALL`) is the x86_64-host
+cross-compiler — it targets aarch64 but *runs* on x86_64, matching the x86_64 CI runners that
+publish the images. On an arm64 Mac, `docker build` defaults to a native arm64 base and the
+toolchain verification step (`aarch64-none-linux-gnu-gcc -v`, [Dockerfile](Dockerfile) line 38)
+crashes under Rosetta with `rosetta error: failed to open elf at /lib64/ld-linux-x86-64.so.2`
+(exit 133). Forcing `linux/amd64` makes the whole image x86_64 and consistent — it builds/runs
+under emulation (correct, just slower). The omission bites only on arm64 hosts; x86_64 CI is
+unaffected.
+
 ## The core problem this repo solves: username spoofing
 
 Wind River VxWorks license checks must see a *specific* username, but containers run under arbitrary UIDs (CI runner UIDs, host UIDs in devcontainers) that have no matching `/etc/passwd` entry. The fix throughout is **`nss_wrapper`** (`LD_PRELOAD=libnss_wrapper.so` plus a synthetic passwd/group map at `/tmp/user-mapping`), which makes `whoami`/`getpwuid` return the desired name without root or real account changes.
@@ -52,7 +62,7 @@ When changing spoof behavior, remember **both paths must stay in sync** and prod
 Two stages in [Dockerfile](Dockerfile):
 
 1. `fprime-base-core` (hub) — Rocky base + cmake/ninja/git/gcc, Python 3.12, `fprime-tools`/`fprime-gds` from PyPI, and the official ARM GNU toolchain (triple `aarch64-none-linux-gnu`, pinned to `10.2-2020.11`) unpacked to `/opt/toolchains`. Also holds the **shared spoof machinery**: `nss_wrapper`, `sudo`, the passwordless `developer` user (UID/GID 1000), `/tmp/user-mapping`, the `user-entrypoint.sh` ENTRYPOINT, and `USER developer`. Serves the `aarch64-linux` (Raspberry Pi 5) target directly.
-2. `fprime-target-vxworks` (spoke) — `FROM fprime-base-core`, adds **only** the Wind River specifics: the `/opt/windriver` mount point (chowned to `developer` via a brief `USER root`, then back to `developer`) and the `WIND_HOME`/`WIND_BASE` env vars. Everything else (spoof, toolchain, user, entrypoint) is inherited.
+2. `fprime-target-vxworks` (spoke) — `FROM fprime-base-core`, adds **only** the Wind River specifics. The VxWorks toolchain is **installed into the image** from an internal Artifactory tarball (`WIND_TARBALL_URL` build-arg) unpacked to `/opt/windriver`, so the image is **self-contained — no host `/opt/windriver` bind mount** in CI or devcontainers. `WIND_TARBALL_URL` defaults to empty: the build then leaves `/opt/windriver` empty (image still builds, spoof still works, but VxWorks compiles won't until a URL is supplied). Artifactory credentials come from a BuildKit secret (`--mount=type=secret,id=wind_netrc`), never a build-arg, so they don't leak into the published image's layers. Also sets `WIND_HOME`/`WIND_BASE`. Everything else (spoof, ARM toolchain, user, entrypoint) is inherited. The license daemon is still reached over the network via `WIND_LIC_PROXY` at runtime — only the *toolchain* moved into the image, not the license.
 
 ### Conventions baked into the Dockerfile
 
@@ -63,7 +73,7 @@ Two stages in [Dockerfile](Dockerfile):
 ## CI architecture
 
 - [build-and-publish.yml](.github/workflows/build-and-publish.yml) — builds both image stages (matrix) and pushes to the registry. Triggers on changes to `Dockerfile`/`scripts/**`. Uses `GITHUB_TOKEN` for GHCR, falls back to `REGISTRY_USERNAME`/`REGISTRY_PASSWORD` secrets for any other registry.
-- [central-build.yml](.github/workflows/central-build.yml) — the **reusable** workflow (`workflow_call`) that downstream FSW repos call. Picks the image and runner from the `target` input: `vxworks7` → `fprime-vxworks` on a `self-hosted` runner with `/opt/windriver` bind-mounted RO; everything else (e.g. `aarch64-linux`) → `fprime-base-core` on `ubuntu-latest`. The build itself is just `fprime-util generate <target>` + `fprime-util build <target>`. `CONTAINER_USER_NAME` is set from `CI_USER_NAME` (default `ci-user`) for **all** targets — no per-target username branching.
+- [central-build.yml](.github/workflows/central-build.yml) — the **reusable** workflow (`workflow_call`) that downstream FSW repos call. Picks the image and runner from the `target` input: `vxworks7` → `fprime-vxworks` on a `self-hosted` runner; everything else (e.g. `aarch64-linux`) → `fprime-base-core` on `ubuntu-latest`. There is **no `/opt/windriver` bind mount** — the toolchain is baked into the image, so `vxworks7` stays on `self-hosted` only for network reachability of the Wind River license server (`WIND_LIC_PROXY`); if that server is reachable from GitHub-hosted runners, it could move to `ubuntu-latest` too. The build itself is just `fprime-util generate <target>` + `fprime-util build <target>`. `CONTAINER_USER_NAME` is set from `CI_USER_NAME` (default `ci-user`) for **all** targets — no per-target username branching.
 
 Registry/namespace are resolved from repo Variables (`IMAGE_REGISTRY` default `ghcr.io`, `IMAGE_NAMESPACE` default `github.repository_owner`) in both workflows — keep that defaulting consistent if you touch either.
 
@@ -73,7 +83,7 @@ Registry/namespace are resolved from repo Variables (`IMAGE_REGISTRY` default `g
 
 ## Configuration reference
 
-Behavior is driven by GitHub repo Variables/Secrets and a couple of build args; see the tables in [README.md](README.md) (`ROCKY_VERSION`, `WIND_LIC_PROXY`, `CI_USER_NAME`, `IMAGE_REGISTRY`, `IMAGE_NAMESPACE`, `BASE_REGISTRY`, and the `REGISTRY_USERNAME`/`REGISTRY_PASSWORD` secrets). Artifactory routing currently covers only Docker image pull/push; PyPI, the ARM toolchain tarball, and dnf/RPM repos still reach the public internet (README "Extending Artifactory coverage").
+Behavior is driven by GitHub repo Variables/Secrets and a couple of build args; see the tables in [README.md](README.md) (`ROCKY_VERSION`, `WIND_LIC_PROXY`, `WIND_TARBALL_URL`, `CI_USER_NAME`, `IMAGE_REGISTRY`, `IMAGE_NAMESPACE`, `BASE_REGISTRY`, and the `REGISTRY_USERNAME`/`REGISTRY_PASSWORD`/`WIND_NETRC` secrets). Artifactory routing currently covers Docker image pull/push **and the Wind River toolchain tarball** (`WIND_TARBALL_URL` + `WIND_NETRC`); PyPI, the ARM toolchain tarball, and dnf/RPM repos still reach the public internet (README "Extending Artifactory coverage").
 
 ## VOXL2 (future target)
 

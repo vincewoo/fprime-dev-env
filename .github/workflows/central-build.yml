@@ -10,6 +10,10 @@ on:
 
 jobs:
   build:
+    # vxworks7 still runs on self-hosted, but the reason is now ONLY network reachability of the
+    # Wind River license server (WIND_LIC_PROXY) — the toolchain itself is baked into the image,
+    # so no host /opt/windriver is needed. If the license server is reachable from GitHub-hosted
+    # runners, this can become 'ubuntu-latest' too.
     runs-on: ${{ inputs.target == 'vxworks7' && 'self-hosted' || 'ubuntu-latest' }}
     container:
       # Registry/namespace default to GHCR but are overridable via repo Variables so the
@@ -25,7 +29,8 @@ jobs:
       credentials:
         username: ${{ secrets.REGISTRY_USERNAME }}
         password: ${{ secrets.REGISTRY_PASSWORD }}
-      options: ${{ inputs.target == 'vxworks7' && '-v /opt/windriver:/opt/windriver:ro' || '' }}
+      # No /opt/windriver bind mount: the VxWorks toolchain is provisioned into the image
+      # (fprime-target-vxworks stage). The container is self-contained on any runner.
       env:
         # Username the in-container entrypoint spoofs via nss_wrapper. Applied to ALL
         # targets for consistency (VxWorks license checks require it; others inherit it).

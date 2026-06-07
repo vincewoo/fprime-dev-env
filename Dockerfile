@@ -65,14 +65,36 @@ ENTRYPOINT ["/usr/local/bin/user-entrypoint.sh"]
 CMD ["/bin/bash"]
 
 
-# ===== STAGE 2: VxWorks 7 Variant (Spoke) — adds Wind River only =====
+# ===== STAGE 2: VxWorks 7 Variant (Spoke) — provisions the Wind River toolchain =====
 # The spoof (nss_wrapper, developer user, entrypoint) is inherited from fprime-base-core.
-# This stage adds only the VxWorks-specific Wind River paths/mount point.
+# The VxWorks toolchain is installed INTO the image from an internal Artifactory tarball, so the
+# container is self-contained — NO host /opt/windriver bind mount is required (CI or devcontainer).
+# The license daemon is still reached over the network via WIND_LIC_PROXY at runtime.
 FROM fprime-base-core AS fprime-target-vxworks
 
+# Internal Artifactory URL for the Wind River VxWorks 7 toolchain tarball (.tar.xz, packed with a
+# single top-level dir so --strip-components=1 lands it at /opt/windriver). Empty by default so
+# builds WITHOUT Artifactory access still succeed: they produce an image with an empty
+# /opt/windriver — the image builds and the username spoof works, but VxWorks compiles won't
+# until a real URL is supplied. Set via build-arg or repo Variable WIND_TARBALL_URL to enable.
+ARG WIND_TARBALL_URL=
+
 USER root
-# Expected Wind River mount point; the actual WR install is bind-mounted at runtime.
-RUN mkdir -p /opt/windriver && chown developer:developer /opt/windriver
+# Artifactory credentials are passed as a BuildKit secret (a curl netrc file), never as a
+# build-arg, so they never land in image history/layers — this matters because the published
+# image then contains the proprietary toolchain. The secret is optional (required=false): an
+# anonymous or internal-network repo works without it. Build with:
+#   docker build --secret id=wind_netrc,src=./wind.netrc --build-arg WIND_TARBALL_URL=<url> ...
+RUN --mount=type=secret,id=wind_netrc,required=false \
+    set -eux; \
+    mkdir -p /opt/windriver; \
+    if [ -n "${WIND_TARBALL_URL}" ]; then \
+      curl -fLs --retry 3 \
+        $([ -f /run/secrets/wind_netrc ] && echo "--netrc-file /run/secrets/wind_netrc") \
+        "${WIND_TARBALL_URL}" \
+      | tar -JC /opt/windriver --strip-components=1 -x; \
+    fi; \
+    chown -R developer:developer /opt/windriver
 ENV WIND_HOME=/opt/windriver
 ENV WIND_BASE=/opt/windriver/vxworks-7
 USER developer

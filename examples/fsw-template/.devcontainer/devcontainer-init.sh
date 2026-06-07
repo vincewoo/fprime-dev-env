@@ -19,8 +19,17 @@ printf 'developer:x:1000:\n' > "$MAP_DIR/group"
 WS_UID="$(stat -c '%u' "$WORKSPACE" 2>/dev/null || echo 1000)"
 WS_GID="$(stat -c '%g' "$WORKSPACE" 2>/dev/null || echo 1000)"
 
-CURRENT_DEV_UID="$(id -u "$DEV_USER" 2>/dev/null || echo 0)"
-CURRENT_DEV_GID="$(id -g "$DEV_USER" 2>/dev/null || echo 0)"
+CURRENT_DEV_UID="$(id -u "$DEV_USER" 2>/dev/null || echo 1000)"
+CURRENT_DEV_GID="$(id -g "$DEV_USER" 2>/dev/null || echo 1000)"
+
+# Docker Desktop (macOS/Windows) presents bind mounts as root-owned (0:0): there is no host-UID
+# mismatch to reconcile and the container already runs as 'developer', whose image UID is fine.
+# Treat a workspace owner of 0 as "no alignment needed" and fall back to developer's existing
+# UID/GID — otherwise the chown and nss_wrapper map below would target root, locking 'developer'
+# out of its own mode-0700 home and mapping the spoofed user to UID 0. On Linux hosts WS_UID/GID
+# are the real host user and the alignment below runs as intended.
+[ "$WS_UID" = "0" ] && WS_UID="$CURRENT_DEV_UID"
+[ "$WS_GID" = "0" ] && WS_GID="$CURRENT_DEV_GID"
 
 # Align numeric GID first (usermod depends on the group existing at the target gid).
 if [ "$WS_GID" != "0" ] && [ "$WS_GID" != "$CURRENT_DEV_GID" ]; then

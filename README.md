@@ -85,6 +85,7 @@ docker build --build-arg ROCKY_VERSION=9 --target fprime-base-core -t test-rocky
 |---|---|---|
 | `ROCKY_VERSION` | `8` | Rocky Linux base version for image builds |
 | `WIND_LIC_PROXY` | _(none)_ | Wind River license server, e.g. `server.example.com:27000` |
+| `WIND_TARBALL_URL` | _(empty)_ | Internal Artifactory URL of the Wind River VxWorks 7 toolchain tarball (`.tar.xz`). Baked into `fprime-vxworks` at build time. Empty → image builds with an empty `/opt/windriver` (no VxWorks compiles). |
 | `CI_USER_NAME` | `ci-user` | Username the in-container entrypoint spoofs for all CI builds (`central-build.yml`) |
 | `IMAGE_REGISTRY` | `ghcr.io` | Registry the images are pushed to and pulled from |
 | `IMAGE_NAMESPACE` | repo owner | Namespace/path under the registry |
@@ -94,10 +95,12 @@ docker build --build-arg ROCKY_VERSION=9 --target fprime-base-core -t test-rocky
 |---|---|---|
 | `REGISTRY_USERNAME` | non-GHCR registry | Username for pushing/pulling images |
 | `REGISTRY_PASSWORD` | non-GHCR registry | Password/token for the image registry |
+| `WIND_NETRC` | private `WIND_TARBALL_URL` | curl `netrc` file contents authenticating to Artifactory for the toolchain fetch. Passed as a BuildKit secret — never baked into image layers. Omit for an anonymous/internal-network repo. |
 
 ### Using JFrog Artifactory
 
-This setup routes Docker images (base pull + image push/pull) through Artifactory without
+This setup routes Docker images (base pull + image push/pull) **and the Wind River VxWorks
+toolchain tarball** (`WIND_TARBALL_URL` + the `WIND_NETRC` secret) through Artifactory without
 code changes — set the Variables/Secrets above. Other external sources (PyPI, the ARM GNU
 toolchain tarball, dnf/RPM repos) are **not** yet routed and still hit the public internet;
 see [Extending Artifactory coverage](#extending-artifactory-coverage) if you need those too.
@@ -142,8 +145,11 @@ If your build environment is air-gapped, the following also need routing (not do
 2. Open the FSW project in VS Code and select **Reopen in Container**.
 3. Verify: `whoami` should return your host username; `id -u` should match your host UID.
 
-For contributors without a Wind River license, the devcontainer still works — license checkout
-steps will fail, but native and `aarch64-linux` builds function without the license mount.
+The devcontainer mounts **no** host paths for Wind River — the toolchain is baked into the
+`fprime-vxworks` image (see `WIND_TARBALL_URL` above), so the container starts on any host
+regardless of whether Wind River is installed locally. Contributors without a license can still
+open the container and run native and `aarch64-linux` builds; only the VxWorks license *checkout*
+(over `WIND_LIC_PROXY`) will fail.
 
 ### Personal dotfiles
 
@@ -193,6 +199,19 @@ Verify nss_wrapper spoof (simulates arbitrary CI runner UID):
 docker run --rm --user 4321:4321 -e CONTAINER_USER_NAME=alice fprime-vxworks whoami
 # Expected: alice
 ```
+
+> **Apple Silicon (M-series Macs):** These images are **amd64** — the pinned ARM GNU
+> toolchain is the x86_64-host cross-compiler (it targets aarch64 but *runs* on x86_64),
+> matching the x86_64 CI runners that publish the images. On an arm64 Mac, `docker build`
+> defaults to a native arm64 base, and the toolchain verification step crashes under Rosetta
+> with `rosetta error: failed to open elf at /lib64/ld-linux-x86-64.so.2` (exit code 133).
+> Add `--platform linux/amd64` to **every** `docker build` *and* `docker run` above so the
+> whole image is x86_64 and consistent (it runs under emulation — correct, just slower):
+> ```sh
+> docker build --platform linux/amd64 --target fprime-base-core      -t fprime-base-core .
+> docker build --platform linux/amd64 --target fprime-target-vxworks -t fprime-vxworks .
+> docker run   --platform linux/amd64 --rm fprime-base-core /opt/toolchains/bin/aarch64-none-linux-gnu-gcc -v
+> ```
 
 ## VOXL2 (future target)
 
